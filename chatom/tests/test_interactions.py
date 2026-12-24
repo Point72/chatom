@@ -78,6 +78,17 @@ class TestAttachComponentsForBackend:
         assert kw["blocks"][0]["type"] == "actions"
         assert len(kw["blocks"][0]["elements"]) == 2
 
+    def test_slack_shows_the_text_in_a_block_before_the_components(self):
+        kw: dict = {"content": "please pick"}
+        attach_components_for_backend(kw, self._container(), Format.SLACK_MARKDOWN)
+        assert [block["type"] for block in kw["blocks"]] == ["section", "actions"]
+        assert kw["blocks"][0]["text"] == {"type": "mrkdwn", "text": "please pick"}
+
+    def test_slack_splits_text_longer_than_a_section_takes(self):
+        kw: dict = {"content": "x" * 3500}
+        attach_components_for_backend(kw, self._container(), Format.SLACK_MARKDOWN)
+        assert [len(block["text"]["text"]) for block in kw["blocks"][:-1]] == [3000, 500]
+
     def test_slack_appends_to_existing_blocks(self):
         kw: dict = {"blocks": [{"type": "section", "text": {"type": "mrkdwn", "text": "hi"}}]}
         attach_components_for_backend(kw, self._container(), Format.SLACK_MARKDOWN)

@@ -16,7 +16,9 @@ from typing import Any, ClassVar, Union
 from pydantic import Field
 
 from chatom.base import BaseModel
+from chatom.base.embed import Embed
 
+from .components import ComponentContainer
 from .variant import FORMAT, Format
 
 __all__ = (
@@ -463,14 +465,28 @@ class CalloutKind(str, Enum):
     CAUTION = "caution"
 
 
-# Symphony's constant colors. They color the edge of a card only, so the text
-# keeps the colors of the reader's light or dark theme.
-_SYMPHONY_CALLOUT_COLORS = {
+# The color of a callout colors only the edge of a Symphony card, a Slack
+# attachment or a Discord embed, so the text keeps the colors of the reader's
+# light or dark theme.
+_CALLOUT_COLORS = {
     CalloutKind.NOTE: "blue",
     CalloutKind.TIP: "green",
     CalloutKind.IMPORTANT: "purple",
     CalloutKind.WARNING: "yellow",
     CalloutKind.CAUTION: "red",
+}
+
+# Each of Symphony's color names as the hex color Slack and Discord take, in a
+# shade that shows on a light and on a dark background.
+_COLOR_HEX = {
+    "blue": 0x4493F8,
+    "green": 0x3FB950,
+    "purple": 0xAB7DF8,
+    "yellow": 0xD29922,
+    "red": 0xF85149,
+    "orange": 0xDB6D28,
+    "cyan": 0x39C5CF,
+    "grey": 0x8B949E,
 }
 
 _CALLOUT_EMOJI = {
@@ -487,14 +503,16 @@ class Callout(TextNode):
 
     Symphony renders a card with an edge in the kind's color. The other
     formats render a quote. Both start with an emoji and a title in bold,
-    and plain text puts the two in front of the content.
+    and plain text puts the two in front of the content. ``to_embed`` gives
+    the callout as an embed, which Slack and Discord show with a colored edge.
 
     Attributes:
         child: The content.
         kind: Which kind of callout this is.
         title: The title, in place of the name of the kind.
         emoji: The emoji before the title, in place of the kind's.
-        accent: The Symphony color of the card's edge, in place of the kind's.
+        accent: The color of the edge, in place of the kind's.
+        components: Buttons and menus shown with the callout.
     """
 
     block: ClassVar[bool] = True
@@ -506,7 +524,11 @@ class Callout(TextNode):
     emoji: str | None = Field(default=None, description="The emoji before the title. None uses the kind's emoji, and an empty string shows none.")
     accent: str = Field(
         default="",
-        description="The Symphony color of the card's edge, such as 'orange', in place of the kind's. The other formats have no color.",
+        description="The color of the edge, in place of the kind's: red, orange, yellow, green, blue, purple, cyan or grey.",
+    )
+    components: ComponentContainer | None = Field(
+        default=None,
+        description="Buttons and menus shown with the callout. Symphony renders them inside the card.",
     )
 
     @property
@@ -531,9 +553,19 @@ class Callout(TextNode):
             heading += [Bold(child=Text(content=title)), LineBreak()]
         content = Span(children=[*heading, self.child])
         if fmt == Format.SYMPHONY_MESSAGEML:
-            color = html.escape(self.accent or _SYMPHONY_CALLOUT_COLORS[self.kind])
-            return f'<card accent="tempo-bg-color--{color}"><body>{content.render(format)}</body></card>'
+            color = html.escape(self.accent or _CALLOUT_COLORS[self.kind])
+            form = self.components.render(format)[0]["messageml"] if self.components and self.components.rows else ""
+            return f'<card accent="tempo-bg-color--{color}"><body>{content.render(format)}{form}</body></card>'
         return Quote(child=content).render(format)
+
+    def to_embed(self, format: FORMAT = Format.MARKDOWN) -> Embed:
+        """Return the callout as an embed, with its content rendered in ``format``."""
+        return Embed(
+            title=" ".join(part for part in (self.shown_emoji, self.shown_title) if part),
+            description=self.child.render(format),
+            color=_COLOR_HEX.get(self.accent or _CALLOUT_COLORS[self.kind]),
+            components=self.components if self.components and self.components.rows else None,
+        )
 
 
 class Paragraph(TextNode):

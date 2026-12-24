@@ -2,6 +2,7 @@
 
 import pytest
 
+from chatom import Message
 from chatom.format import (
     DISCORD_MARKDOWN,
     HTML,
@@ -16,6 +17,7 @@ from chatom.format import (
     ChannelMention,
     Code,
     CodeBlock,
+    ComponentContainer,
     Document,
     # Variant/Format
     Format,
@@ -1714,6 +1716,97 @@ class TestTextNodeEdgeCases:
         node = Callout(child=Text(content="Stop"), emoji="", title="", accent="orange")
         assert node.render(Format.SYMPHONY_MESSAGEML) == '<card accent="tempo-bg-color--orange"><body>Stop</body></card>'
         assert node.render(Format.SLACK_MARKDOWN) == "> Stop"
+
+    def test_callout_to_embed_has_the_color_of_its_kind_or_accent(self):
+        warning = Callout(child=Text(content="Disk & swap"), kind=CalloutKind.WARNING)
+        embed = warning.to_embed(Format.SLACK_MARKDOWN)
+        assert (embed.title, embed.description, embed.color) == ("\N{WARNING SIGN}\N{VARIATION SELECTOR-16} Warning", "Disk &amp; swap", 0xD29922)
+        assert warning.model_copy(update={"accent": "orange"}).to_embed().color == 0xDB6D28
+        assert warning.model_copy(update={"accent": "theme-accent"}).to_embed().color is None
+
+    def test_callout_renders_its_components_inside_the_symphony_card(self):
+        buttons = ComponentContainer(form_id="issue-7").add_button("Ack", "acknowledge")
+        node = Callout(child=Text(content="Stop"), emoji="", title="", components=buttons)
+        assert node.render(Format.SYMPHONY_MESSAGEML) == (
+            '<card accent="tempo-bg-color--blue"><body>Stop<form id="issue-7"><button name="acknowledge" >Ack</button></form></body></card>'
+        )
+        assert node.render(Format.SLACK_MARKDOWN) == "> Stop"
+
+    @pytest.mark.parametrize("backend", ["slack", "discord"])
+    def test_message_sends_a_callout_as_an_embed_where_embeds_have_color(self, backend):
+        buttons = ComponentContainer().add_button("Ack", "acknowledge")
+        formatted = FormattedMessage().add_text("Heads up")
+        formatted.content.append(Callout(child=Text(content="Disk full"), kind=CalloutKind.CAUTION, components=buttons))
+
+        message = Message.from_formatted(formatted, backend=backend)
+
+        assert message.content == "Heads up"
+        assert [(embed.title, embed.description, embed.color) for embed in message.embeds] == [("\N{OCTAGONAL SIGN} Caution", "Disk full", 0xF85149)]
+        assert len(formatted.content) == 2
+        # Slack shows the buttons inside the embed, and Discord under the message.
+        if backend == "slack":
+            assert message.components is None
+            blocks = FormattedEmbed(embed=message.embeds[0]).to_slack_attachment()["blocks"]
+            assert [block["type"] for block in blocks] == ["section", "section", "actions"]
+            assert blocks[-1]["elements"][0]["action_id"] == "acknowledge"
+        else:
+            assert [button.action_id for button in message.components.rows[0].components] == ["acknowledge"]
+
+    def test_slack_and_discord_messages_keep_embeds_and_components(self):
+        from chatom.discord import DiscordMessage
+        from chatom.slack import SlackMessage
+
+        formatted = FormattedMessage().add_text("Heads up").add_button("Ack", "acknowledge")
+        formatted.content.append(Callout(child=Text(content="Disk full")))
+
+        slack = SlackMessage.from_formatted(formatted)
+        discord = DiscordMessage.from_formatted(formatted)
+
+        assert (slack.content, slack.text, len(slack.embeds)) == ("Heads up", "Heads up", 1)
+        assert slack.components.rows[0].components[0].action_id == "acknowledge"
+        assert (discord.content, len(discord.embeds)) == ("Heads up", 1)
+        assert discord.components[0]["components"][0]["custom_id"] == "acknowledge"
+
+    def test_telegram_and_symphony_messages_keep_embeds_and_components(self):
+        from chatom.base import Embed
+        from chatom.symphony import SymphonyMessage
+        from chatom.telegram import TelegramMessage
+
+        formatted = FormattedMessage().add_text("Heads up").add_button("Ack", "acknowledge")
+        formatted.add_embed(Embed(title="Status"))
+
+        telegram = TelegramMessage.from_formatted(formatted)
+        symphony = SymphonyMessage.from_formatted(formatted, stream_id="stream-1")
+
+        for message in (telegram, symphony):
+            assert message.content == "Heads up"
+            assert [embed.title for embed in message.embeds] == ["Status"]
+            assert message.components.rows[0].components[0].action_id == "acknowledge"
+        assert (symphony.message_ml, symphony.formatted_content, symphony.channel_id) == ("Heads up", "Heads up", "stream-1")
+
+    def test_message_keeps_a_callout_in_the_text_elsewhere(self):
+        buttons = ComponentContainer().add_button("Ack", "acknowledge")
+        formatted = FormattedMessage()
+        formatted.content.append(Callout(child=Text(content="Disk full"), emoji="", components=buttons))
+
+        symphony = Message.from_formatted(formatted, backend="symphony")
+        telegram = Message.from_formatted(formatted, backend="telegram")
+
+        assert "<form" in symphony.content
+        assert (symphony.embeds, symphony.components) == ([], None)
+        assert telegram.content == "<blockquote><b>Note</b>\nDisk full</blockquote>"
+        assert telegram.embeds == []
+        assert [button.action_id for button in telegram.components.rows[0].components] == ["acknowledge"]
+
+    def test_inline_embed_is_not_sent_twice_where_embeds_are_text(self):
+        formatted = FormattedMessage().add_text("Report").add_embed(title="Status", inline=True).add_embed(title="Load")
+
+        telegram = Message.from_formatted(formatted, backend="telegram")
+        discord = Message.from_formatted(formatted, backend="discord")
+
+        assert "Status" in telegram.content
+        assert [embed.title for embed in telegram.embeds] == ["Load"]
+        assert [embed.title for embed in discord.embeds] == ["Status", "Load"]
 
     def test_callout_safe_html(self):
         node = Callout(child=Text(content="Disk & swap"), kind=CalloutKind.CAUTION)

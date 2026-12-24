@@ -785,29 +785,41 @@ class ComponentContainer(BaseModel):
         return self
 
 
+_SLACK_SECTION_LIMIT = 3000  # the most characters Slack takes in the text of a section block
+
+
 def attach_components_for_backend(
     kwargs: dict[str, Any],
-    container: "ComponentContainer",
+    container: "ComponentContainer | list[dict[str, Any]] | None",
     backend_format: "FORMAT",
 ) -> dict[str, Any]:
     """Populate ``send_message`` keyword args for interactive components.
 
     Writes the correct kwarg for the target backend format into ``kwargs``
-    in-place, rendering ``container`` exactly once. Returns ``kwargs`` for
-    chaining.
+    in-place, rendering ``container`` exactly once. ``container`` can also be
+    the list that ``ComponentContainer.render`` returns for that format.
+    Returns ``kwargs`` for chaining.
 
-    - ``SLACK_MARKDOWN``  -> ``blocks`` (Block Kit action blocks)
+    - ``SLACK_MARKDOWN``  -> ``blocks`` (Block Kit action blocks, after the
+      ``content`` as section blocks when there are no other blocks)
     - ``DISCORD_MARKDOWN`` -> ``components`` (Discord component objects)
     - ``SYMPHONY_MESSAGEML`` -> merged into ``content`` inline
     - anything else -> ``components`` as a generic fallback
     """
-    if container is None or not container.rows:
+    if isinstance(container, ComponentContainer):
+        rendered = container.render(backend_format) if container.rows else []
+    else:
+        rendered = list(container or [])
+    if not rendered:
         return kwargs
-
-    rendered = container.render(backend_format)
 
     if backend_format == Format.SLACK_MARKDOWN:
         existing = list(kwargs.get("blocks") or [])
+        content = kwargs.get("content") or ""
+        if not existing and content:
+            # Slack shows blocks in place of the text, so the text needs a block of its own
+            limit = _SLACK_SECTION_LIMIT
+            existing = [{"type": "section", "text": {"type": "mrkdwn", "text": content[at : at + limit]}} for at in range(0, len(content), limit)]
         kwargs["blocks"] = existing + rendered
     elif backend_format == Format.DISCORD_MARKDOWN:
         existing = list(kwargs.get("components") or [])
