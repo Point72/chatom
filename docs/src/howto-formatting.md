@@ -21,7 +21,7 @@ message = (
 content = message.render_for("slack")
 ```
 
-The builder supports text, bold, italic, strikethrough, inline code, code blocks, links, quotes, headings, paragraphs, line breaks, lists, tables, images, attachments, embeds, and arbitrary nodes.
+The builder supports text, bold, italic, strikethrough, inline code, code blocks, links, quotes, callouts, headings, paragraphs, line breaks, lists, tables, images, attachments, embeds, and arbitrary nodes.
 
 ## Add a table
 
@@ -57,6 +57,16 @@ content = Document(
 
 print(content.render("markdown"))
 ```
+
+A callout sets content apart as a note, tip, important point, warning, or caution:
+
+```python
+from chatom.format import Callout, CalloutKind, Text
+
+warning = Callout(child=Text(content="The disk is almost full."), kind=CalloutKind.WARNING)
+```
+
+Symphony shows it as a card with a colored edge, and the other backends show it as a quote. The text has no color of its own, so it follows the reader's light or dark theme. Each kind starts with an emoji and its name in bold. Pass `emoji` or `title` to replace either one, or an empty string to leave it out. `accent` replaces the color of the Symphony card's edge with another of Symphony's colors, such as `"orange"`.
 
 Direct nodes support nested styles, spans, lists, headings, quotes, code, user and channel mentions, emoji, and raw platform markup.
 

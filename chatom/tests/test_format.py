@@ -11,6 +11,8 @@ from chatom.format import (
     SYMPHONY_MESSAGEML,
     TELEGRAM_HTML,
     Bold,
+    Callout,
+    CalloutKind,
     ChannelMention,
     Code,
     CodeBlock,
@@ -43,6 +45,7 @@ from chatom.format import (
     UserMention,
     format_message,
     render_message,
+    render_safe_html,
 )
 
 
@@ -1665,6 +1668,65 @@ class TestTextNodeEdgeCases:
         result = node.render(Format.SLACK_MARKDOWN)
         assert ">" in result
         assert "Quoted content" in result
+
+    @pytest.mark.parametrize(
+        ("fmt", "expected"),
+        [
+            (Format.MARKDOWN, "> \N{WARNING SIGN}\N{VARIATION SELECTOR-16} **Warning**\n> Disk & swap\n> are full"),
+            (Format.DISCORD_MARKDOWN, "> \N{WARNING SIGN}\N{VARIATION SELECTOR-16} **Warning**\n> Disk & swap\n> are full"),
+            (Format.SLACK_MARKDOWN, "> \N{WARNING SIGN}\N{VARIATION SELECTOR-16} *Warning*\n> Disk &amp; swap\n> are full"),
+            (
+                Format.SYMPHONY_MESSAGEML,
+                '<card accent="tempo-bg-color--yellow"><body><emoji shortcode="warning"/> <b>Warning</b><br/>Disk &amp; swap\nare full</body></card>',
+            ),
+            (Format.HTML, "<blockquote>\N{WARNING SIGN}\N{VARIATION SELECTOR-16} <b>Warning</b><br/>Disk &amp; swap\nare full</blockquote>"),
+            (Format.TELEGRAM_HTML, "<blockquote>\N{WARNING SIGN}\N{VARIATION SELECTOR-16} <b>Warning</b>\nDisk &amp; swap\nare full</blockquote>"),
+            (Format.PLAINTEXT, "\N{WARNING SIGN}\N{VARIATION SELECTOR-16} Warning: Disk & swap\nare full"),
+        ],
+    )
+    def test_callout(self, fmt, expected):
+        node = Callout(child=Text(content="Disk & swap\nare full"), kind=CalloutKind.WARNING)
+        assert node.render(fmt) == expected
+
+    def test_callout_kinds_have_their_own_symphony_color(self):
+        colors = [Callout(child=Text(content="x"), kind=kind).render(Format.SYMPHONY_MESSAGEML).split('"')[1] for kind in CalloutKind]
+        assert colors == [f"tempo-bg-color--{color}" for color in ("blue", "green", "purple", "yellow", "red")]
+
+    def test_message_builder_callout(self):
+        msg = MessageBuilder().callout("Back up first", CalloutKind.TIP).build()
+        assert msg.render(Format.MARKDOWN) == "> \N{ELECTRIC LIGHT BULB} **Tip**\n> Back up first"
+
+    @pytest.mark.parametrize(
+        ("options", "slack", "plain"),
+        [
+            ({"emoji": ""}, "> *Caution*\n> Stop", "Caution: Stop"),
+            ({"title": ""}, "> \N{OCTAGONAL SIGN} Stop", "\N{OCTAGONAL SIGN} Stop"),
+            ({"emoji": "", "title": ""}, "> Stop", "Stop"),
+            ({"emoji": "\N{FIRE}", "title": "P1"}, "> \N{FIRE} *P1*\n> Stop", "\N{FIRE} P1: Stop"),
+        ],
+    )
+    def test_callout_title_and_emoji_can_be_changed_or_left_out(self, options, slack, plain):
+        node = Callout(child=Text(content="Stop"), kind=CalloutKind.CAUTION, **options)
+        assert node.render(Format.SLACK_MARKDOWN) == slack
+        assert node.render(Format.PLAINTEXT) == plain
+
+    def test_callout_accent_replaces_the_symphony_color(self):
+        node = Callout(child=Text(content="Stop"), emoji="", title="", accent="orange")
+        assert node.render(Format.SYMPHONY_MESSAGEML) == '<card accent="tempo-bg-color--orange"><body>Stop</body></card>'
+        assert node.render(Format.SLACK_MARKDOWN) == "> Stop"
+
+    def test_callout_safe_html(self):
+        node = Callout(child=Text(content="Disk & swap"), kind=CalloutKind.CAUTION)
+        assert render_safe_html(node) == "<blockquote>\N{OCTAGONAL SIGN} <strong>Caution</strong><br>Disk &amp; swap</blockquote>"
+
+    def test_callout_sets_no_text_or_background_color(self):
+        """The reader's light or dark theme colors the text; only Symphony's card edge is colored."""
+        for fmt in Format:
+            for kind in CalloutKind:
+                rendered = Callout(child=Text(content="x"), kind=kind).render(fmt)
+                assert "style=" not in rendered
+                assert "class=" not in rendered
+                assert "tempo-text-color" not in rendered
 
     def test_quote_symphony(self):
         """Test Quote in Symphony format."""

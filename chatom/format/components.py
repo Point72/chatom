@@ -9,6 +9,7 @@ Supported platforms:
 - Symphony: Symphony Elements (buttons, forms)
 """
 
+import html
 from enum import Enum
 from typing import Any
 
@@ -49,6 +50,16 @@ class ButtonStyle(str, Enum):
 
     LINK = "link"
     """Link button (opens URL)."""
+
+
+# Symphony has no success style, and its link style is a button without borders.
+_SYMPHONY_BUTTON_CLASSES = {
+    ButtonStyle.PRIMARY: "primary",
+    ButtonStyle.SECONDARY: "secondary",
+    ButtonStyle.SUCCESS: "primary",
+    ButtonStyle.DANGER: "destructive",
+    ButtonStyle.LINK: "primary-link",
+}
 
 
 class Button(BaseModel):
@@ -173,8 +184,8 @@ class Button(BaseModel):
         """Render for Symphony MessageML."""
         # Symphony uses <button> tags in MessageML
         name = self.action_id or f"button_{id(self)}"
-        style_class = f'class="{self.style.value}"' if self.style != ButtonStyle.PRIMARY else ""
-        messageml = f'<button name="{name}" {style_class}>{self.label}</button>'
+        style_class = f'class="{_SYMPHONY_BUTTON_CLASSES[self.style]}"' if self.style != ButtonStyle.PRIMARY else ""
+        messageml = f'<button name="{html.escape(name)}" {style_class}>{html.escape(self.label, quote=False)}</button>'
         return {"type": "button", "messageml": messageml, "name": name}
 
     def _render_generic(self) -> dict[str, Any]:
@@ -312,10 +323,10 @@ class SelectMenu(BaseModel):
         options_ml = []
         for opt in self.options:
             selected = ' selected="true"' if opt.default else ""
-            options_ml.append(f'<option value="{opt.value}"{selected}>{opt.label}</option>')
+            options_ml.append(f'<option value="{html.escape(opt.value)}"{selected}>{html.escape(opt.label, quote=False)}</option>')
 
         options_str = "\n".join(options_ml)
-        messageml = f'<select name="{self.action_id}">\n{options_str}\n</select>'
+        messageml = f'<select name="{html.escape(self.action_id)}">\n{options_str}\n</select>'
         return {"type": "select", "messageml": messageml, "action_id": self.action_id}
 
     def _render_generic(self) -> dict[str, Any]:
@@ -557,8 +568,10 @@ class TextInput(BaseModel):
         """Render for Symphony MessageML."""
         input_type = "textarea" if self.style == TextInputStyle.PARAGRAPH else "text-field"
         required = ' required="true"' if self.required else ""
-        placeholder = f' placeholder="{self.placeholder}"' if self.placeholder else ""
-        messageml = f'<{input_type} name="{self.action_id}"{required}{placeholder}>{self.default_value}</{input_type}>'
+        placeholder = f' placeholder="{html.escape(self.placeholder)}"' if self.placeholder else ""
+        messageml = (
+            f'<{input_type} name="{html.escape(self.action_id)}"{required}{placeholder}>{html.escape(self.default_value, quote=False)}</{input_type}>'
+        )
         return {"type": "text_input", "messageml": messageml, "action_id": self.action_id}
 
     def _render_generic(self) -> dict[str, Any]:
@@ -640,10 +653,10 @@ class Modal(BaseModel):
         """Render for Symphony form."""
         inputs_ml = [inp._render_symphony()["messageml"] for inp in self.inputs]
         inputs_str = "\n".join(inputs_ml)
-        messageml = f"""<form id="{self.callback_id}">
-<h3>{self.title}</h3>
+        messageml = f"""<form id="{html.escape(self.callback_id)}">
+<h3>{html.escape(self.title, quote=False)}</h3>
 {inputs_str}
-<button name="submit" type="action">{self.submit_label}</button>
+<button name="submit" type="action">{html.escape(self.submit_label, quote=False)}</button>
 </form>"""
         return {"type": "modal", "messageml": messageml, "callback_id": self.callback_id}
 
@@ -695,19 +708,24 @@ class ComponentContainer(BaseModel):
 
     Attributes:
         rows: List of action rows.
+        form_id: Id of the Symphony form the components are rendered in.
     """
 
     rows: list[ActionRow] = Field(
         default_factory=list,
         description="Action rows containing components.",
     )
+    form_id: str = Field(
+        default="components",
+        description="Id of the Symphony form the components are rendered in. Symphony reports it with each interaction.",
+    )
 
     def render(self, format: FORMAT = Format.MARKDOWN) -> list[dict[str, Any]]:
         """Render all rows to platform-specific format."""
         if format == Format.SYMPHONY_MESSAGEML:
-            # Symphony uses inline MessageML
+            # Symphony uses inline MessageML, and accepts elements only inside a form
             parts = [row._render_symphony()["messageml"] for row in self.rows]
-            return [{"messageml": "\n".join(parts)}]
+            return [{"messageml": f'<form id="{html.escape(self.form_id)}">{chr(10).join(parts)}</form>'}]
         else:
             return [row.render(format) for row in self.rows]
 

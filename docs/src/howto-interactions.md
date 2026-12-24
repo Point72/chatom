@@ -51,7 +51,16 @@ Handlers may be synchronous or asynchronous. Multiple handlers for an action run
 
 ## Dispatch interactions
 
-No built-in backend implements {meth}`chatom.BackendBase.stream_interactions` yet; it raises `NotImplementedError`. Build a {class}`chatom.Interaction` from the event your platform delivers, such as a Slack `block_actions` payload or a Discord component interaction, and dispatch it:
+The Symphony backend implements {meth}`chatom.BackendBase.stream_interactions`. It yields an {class}`chatom.Interaction` for each Symphony Elements action, with the name of the pressed button as `action_id` and the form's id and values in `metadata`:
+
+```python
+async for event in backend.stream_interactions():
+    await registry.dispatch(event)
+```
+
+Symphony accepts elements only inside a form, so components are rendered in one. Set `form_id` on the {class}`chatom.format.ComponentContainer` to tell the forms of different messages apart; it comes back as `event.metadata["form_id"]`.
+
+On the other backends `stream_interactions` raises `NotImplementedError`. Build a {class}`chatom.Interaction` from the event your platform delivers, such as a Slack `block_actions` payload or a Discord component interaction, and dispatch it:
 
 ```python
 await registry.dispatch(event)

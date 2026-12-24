@@ -1890,6 +1890,25 @@ class BackendBase(BaseModel):
         """
         raise NotImplementedError("This backend does not support reactions")
 
+    async def fetch_reactions(
+        self,
+        message: str | Message,
+        channel: str | Channel | None = None,
+    ) -> list[ReactionEvent]:
+        """Fetch the reactions on a message.
+
+        Args:
+            message: The message to read reactions from (ID string or Message object).
+            channel: The channel containing the message (required if message is a string).
+
+        Returns:
+            One added-reaction event per user and emoji, oldest first.
+
+        Raises:
+            NotImplementedError: If the backend doesn't support reading reactions.
+        """
+        raise NotImplementedError("This backend does not support fetching reactions")
+
     # Channel/Room management methods
 
     async def create_dm(

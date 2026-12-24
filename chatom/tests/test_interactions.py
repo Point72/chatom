@@ -6,10 +6,12 @@ import pytest
 
 from chatom import Interaction, InteractionRegistry, InteractionType, Message
 from chatom.format import (
+    Button,
     ButtonStyle,
     ComponentContainer,
     Format,
     FormattedMessage,
+    Link,
     SelectOption,
     attach_components_for_backend,
 )
@@ -94,6 +96,36 @@ class TestAttachComponentsForBackend:
         assert "blocks" not in kw
         assert "<button" in kw["content"]
         assert kw["content"].startswith("please pick")
+
+    def test_symphony_wraps_components_in_a_form(self):
+        container = self._container()
+        container.form_id = "poll-1"
+        rendered = container.render(Format.SYMPHONY_MESSAGEML)[0]["messageml"]
+        assert rendered.startswith('<form id="poll-1"><button')
+        assert rendered.endswith("</button></form>")
+
+    def test_symphony_escapes_text_and_attributes(self):
+        container = ComponentContainer(form_id='a"b')
+        container.add_button("Q&A <now>", 'go"now')
+        rendered = container.render(Format.SYMPHONY_MESSAGEML)[0]["messageml"]
+        assert rendered == '<form id="a&quot;b"><button name="go&quot;now" >Q&amp;A &lt;now&gt;</button></form>'
+
+    @pytest.mark.parametrize(
+        ("style", "expected"),
+        [
+            (ButtonStyle.SECONDARY, "secondary"),
+            (ButtonStyle.SUCCESS, "primary"),
+            (ButtonStyle.DANGER, "destructive"),
+            (ButtonStyle.LINK, "primary-link"),
+        ],
+    )
+    def test_symphony_button_uses_a_class_symphony_has(self, style, expected):
+        rendered = Button(label="Go", action_id="go", style=style).render(Format.SYMPHONY_MESSAGEML)["messageml"]
+        assert rendered == f'<button name="go" class="{expected}">Go</button>'
+
+    def test_symphony_escapes_links(self):
+        link = Link(text="Q&A <now>", url="https://example.com/?a=1&b=2")
+        assert link.render(Format.SYMPHONY_MESSAGEML) == '<a href="https://example.com/?a=1&amp;b=2">Q&amp;A &lt;now&gt;</a>'
 
     def test_empty_container_is_noop(self):
         kw: dict = {}
